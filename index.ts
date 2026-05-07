@@ -877,293 +877,83 @@ async function createEvent(
 
 // Function to list contacts with improved AppleScript syntax
 async function listContacts(limit: number = 20): Promise<any[]> {
-    console.error(`[listContacts] Listing contacts, limit: ${limit}`);
-    await checkOutlookAccess();
-    
-    const script = `
-      tell application "Microsoft Outlook"
-        set contactList to {}
-        set allContactsList to contacts
-        set contactCount to count of allContactsList
-        set limitCount to ${limit}
-        
-        if contactCount < limitCount then
-          set limitCount to contactCount
-        end if
-        
-        repeat with i from 1 to limitCount
+  console.error(`[listContacts] limit: ${limit}`);
+  await checkOutlookAccess();
+
+  const script = `
+    tell application "Microsoft Outlook"
+      set output to ""
+      set i to 0
+      repeat with theContact in contacts
+        if i >= ${limit} then exit repeat
+        try
+          set contactName to full name of theContact as string
+          set contactEmail to ""
+          set contactPhone to ""
           try
-            set theContact to item i of allContactsList
-            set contactName to full name of theContact
-            
-            -- Create a basic object with name
-            set contactData to {name:contactName}
-            
-            -- Try to get email 
+            set emailList to email addresses of theContact
+            if (count of emailList) > 0 then
+              set contactEmail to (address of item 1 of emailList) as string
+            end if
+          end try
+          try
+            set phoneList to phones of theContact
+            if (count of phoneList) > 0 then
+              set contactPhone to (formatted dial string of item 1 of phoneList) as string
+            end if
+          end try
+          set output to output & contactName & "|||" & contactEmail & "|||" & contactPhone & linefeed
+          set i to i + 1
+        end try
+      end repeat
+      return output
+    end tell
+  `;
+
+  const result = await runAppleScript(script);
+  return parseDelimited(result, ["name", "email", "phone"]);
+}
+
+async function searchContacts(searchTerm: string, limit: number = 10): Promise<any[]> {
+  console.error(`[searchContacts] term: "${searchTerm}", limit: ${limit}`);
+  await checkOutlookAccess();
+
+  const safeTerm = sanitizeAS(searchTerm);
+  const script = `
+    tell application "Microsoft Outlook"
+      set output to ""
+      set i to 0
+      repeat with theContact in contacts
+        if i >= ${limit} then exit repeat
+        try
+          set contactName to full name of theContact as string
+          if contactName contains "${safeTerm}" then
+            set contactEmail to ""
+            set contactPhone to ""
             try
               set emailList to email addresses of theContact
               if (count of emailList) > 0 then
-                set emailAddr to address of item 1 of emailList
-                set contactData to contactData & {email:emailAddr}
-              else
-                set contactData to contactData & {email:"No email"}
+                set contactEmail to (address of item 1 of emailList) as string
               end if
-            on error
-              set contactData to contactData & {email:"No email"}
             end try
-            
-            -- Try to get phone
             try
               set phoneList to phones of theContact
               if (count of phoneList) > 0 then
-                set phoneNum to formatted dial string of item 1 of phoneList
-                set contactData to contactData & {phone:phoneNum}
-              else
-                set contactData to contactData & {phone:"No phone"}
+                set contactPhone to (formatted dial string of item 1 of phoneList) as string
               end if
-            on error
-              set contactData to contactData & {phone:"No phone"}
             end try
-            
-            set end of contactList to contactData
-          on error
-            -- Skip contacts that can't be processed
-          end try
-        end repeat
-        
-        return contactList
-      end tell
-    `;
-    
-    try {
-      const result = await runAppleScript(script);
-      console.error(`[listContacts] Raw result length: ${result.length}`);
-      
-      // Parse the results
-      const contacts = [];
-      const matches = result.match(/\{([^}]+)\}/g);
-      
-      if (matches && matches.length > 0) {
-        for (const match of matches) {
-          try {
-            const props = match.substring(1, match.length - 1).split(',');
-            const contact: any = {};
-            
-            props.forEach(prop => {
-              const parts = prop.split(':');
-              if (parts.length >= 2) {
-                const key = parts[0].trim();
-                const value = parts.slice(1).join(':').trim();
-                contact[key] = value;
-              }
-            });
-            
-            if (contact.name) {
-              contacts.push({
-                name: contact.name,
-                email: contact.email || "No email",
-                phone: contact.phone || "No phone"
-              });
-            }
-          } catch (parseError) {
-            console.error('[listContacts] Error parsing contact match:', parseError);
-          }
-        }
-      }
-      
-      console.error(`[listContacts] Found ${contacts.length} contacts`);
-      return contacts;
-    } catch (error) {
-      console.error("[listContacts] Error listing contacts:", error);
-      
-      // Try an alternative approach using a simpler script
-      try {
-        const alternativeScript = `
-          tell application "Microsoft Outlook"
-            set contactList to {}
-            set contactCount to count of contacts
-            set limitCount to ${limit}
-            
-            if contactCount < limitCount then
-              set limitCount to contactCount
-            end if
-            
-            repeat with i from 1 to limitCount
-              try
-                set theContact to item i of contacts
-                set contactName to full name of theContact
-                set end of contactList to contactName
-              end try
-            end repeat
-            
-            return contactList
-          end tell
-        `;
-        
-        const result = await runAppleScript(alternativeScript);
-        
-        // Parse the simpler result format (just names)
-        const simplifiedContacts = result.split(", ").map(name => ({
-          name: name,
-          email: "Not available with simplified method",
-          phone: "Not available with simplified method"
-        }));
-        
-        console.error(`[listContacts] Found ${simplifiedContacts.length} contacts using alternative method`);
-        return simplifiedContacts;
-      } catch (altError) {
-        console.error("[listContacts] Alternative method also failed:", altError);
-        throw new Error(`Error accessing contacts. The error might be related to Outlook permissions or configuration: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-  }
+            set output to output & contactName & "|||" & contactEmail & "|||" & contactPhone & linefeed
+            set i to i + 1
+          end if
+        end try
+      end repeat
+      return output
+    end tell
+  `;
 
-// Function to search contacts
-// Function to search contacts with improved AppleScript syntax
-async function searchContacts(searchTerm: string, limit: number = 10): Promise<any[]> {
-    console.error(`[searchContacts] Searching for contacts with term: "${searchTerm}", limit: ${limit}`);
-    await checkOutlookAccess();
-    
-    const script = `
-      tell application "Microsoft Outlook"
-        set searchResults to {}
-        set allContacts to contacts
-        set i to 0
-        set searchString to "${searchTerm.replace(/"/g, '\\"')}"
-        
-        repeat with theContact in allContacts
-          try
-            set contactName to full name of theContact
-            
-            if contactName contains searchString then
-              set i to i + 1
-              
-              -- Create basic contact info
-              set contactData to {name:contactName}
-              
-              -- Try to get email 
-              try
-                set emailList to email addresses of theContact
-                if (count of emailList) > 0 then
-                  set emailAddr to address of item 1 of emailList
-                  set contactData to contactData & {email:emailAddr}
-                else
-                  set contactData to contactData & {email:"No email"}
-                end if
-              on error
-                set contactData to contactData & {email:"No email"}
-              end try
-              
-              -- Try to get phone
-              try
-                set phoneList to phones of theContact
-                if (count of phoneList) > 0 then
-                  set phoneNum to formatted dial string of item 1 of phoneList
-                  set contactData to contactData & {phone:phoneNum}
-                else
-                  set contactData to contactData & {phone:"No phone"}
-                end if
-              on error
-                set contactData to contactData & {phone:"No phone"}
-              end try
-              
-              set end of searchResults to contactData
-              
-              -- Stop if we've reached the limit
-              if i >= ${limit} then
-                exit repeat
-              end if
-            end if
-          on error
-            -- Skip contacts that can't be processed
-          end try
-        end repeat
-        
-        return searchResults
-      end tell
-    `;
-    
-    try {
-      const result = await runAppleScript(script);
-      console.error(`[searchContacts] Raw result length: ${result.length}`);
-      
-      // Parse the results
-      const contacts = [];
-      const matches = result.match(/\{([^}]+)\}/g);
-      
-      if (matches && matches.length > 0) {
-        for (const match of matches) {
-          try {
-            const props = match.substring(1, match.length - 1).split(',');
-            const contact: any = {};
-            
-            props.forEach(prop => {
-              const parts = prop.split(':');
-              if (parts.length >= 2) {
-                const key = parts[0].trim();
-                const value = parts.slice(1).join(':').trim();
-                contact[key] = value;
-              }
-            });
-            
-            if (contact.name) {
-              contacts.push({
-                name: contact.name,
-                email: contact.email || "No email",
-                phone: contact.phone || "No phone"
-              });
-            }
-          } catch (parseError) {
-            console.error('[searchContacts] Error parsing contact match:', parseError);
-          }
-        }
-      }
-      
-      console.error(`[searchContacts] Found ${contacts.length} matching contacts`);
-      return contacts;
-    } catch (error) {
-      console.error("[searchContacts] Error searching contacts:", error);
-      
-      // Try an alternative approach with a simpler script that just returns names
-      try {
-        const alternativeScript = `
-          tell application "Microsoft Outlook"
-            set matchingContacts to {}
-            set searchString to "${searchTerm.replace(/"/g, '\\"')}"
-            set i to 0
-            
-            repeat with theContact in contacts
-              try
-                set contactName to full name of theContact
-                if contactName contains searchString then
-                  set i to i + 1
-                  set end of matchingContacts to contactName
-                  if i >= ${limit} then exit repeat
-                end if
-              end try
-            end repeat
-            
-            return matchingContacts
-          end tell
-        `;
-        
-        const result = await runAppleScript(alternativeScript);
-        
-        // Parse the simpler result format (just names)
-        const simplifiedContacts = result.split(", ").map(name => ({
-          name: name,
-          email: "Not available with simplified method",
-          phone: "Not available with simplified method"
-        }));
-        
-        console.error(`[searchContacts] Found ${simplifiedContacts.length} contacts using alternative method`);
-        return simplifiedContacts;
-      } catch (altError) {
-        console.error("[searchContacts] Alternative method also failed:", altError);
-        throw new Error(`Error searching contacts. The error might be related to Outlook permissions or configuration: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-  }
+  const result = await runAppleScript(script);
+  return parseDelimited(result, ["name", "email", "phone"]);
+}
 
 // ====================================================
 // 7. TYPE GUARDS
