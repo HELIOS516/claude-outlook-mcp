@@ -195,52 +195,33 @@ const server = new Server(
 // 3. Core Functions
 // ====================================================
 
-// Check if Outlook is installed and running
-async function checkOutlookAccess(): Promise<boolean> {
-  console.error("[checkOutlookAccess] Checking if Outlook is accessible...");
-  try {
-    const isInstalled = await runAppleScript(`
+// Check if Outlook is running; launch and wait up to 5s if not
+async function checkOutlookAccess(): Promise<void> {
+  const isRunning = await runAppleScript(`
+    tell application "System Events"
+      return (application process "Microsoft Outlook" exists) as string
+    end tell
+  `);
+
+  if (isRunning === "true") return;
+
+  console.error("[checkOutlookAccess] Launching Microsoft Outlook...");
+  await runAppleScript(`tell application "Microsoft Outlook" to activate`);
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await new Promise(r => setTimeout(r, 1000));
+    const ready = await runAppleScript(`
       tell application "System Events"
-        set outlookExists to exists application process "Microsoft Outlook"
-        return outlookExists
+        return (application process "Microsoft Outlook" exists) as string
       end tell
     `);
-
-    if (isInstalled !== "true") {
-      console.error("[checkOutlookAccess] Microsoft Outlook is not installed or running");
-      throw new Error("Microsoft Outlook is not installed or running on this system");
+    if (ready === "true") {
+      console.error("[checkOutlookAccess] Outlook launched successfully");
+      return;
     }
-    
-    const isRunning = await runAppleScript(`
-      tell application "System Events"
-        set outlookRunning to application process "Microsoft Outlook" exists
-        return outlookRunning
-      end tell
-    `);
-
-    if (isRunning !== "true") {
-      console.error("[checkOutlookAccess] Microsoft Outlook is not running, attempting to launch...");
-      try {
-        await runAppleScript(`
-          tell application "Microsoft Outlook" to activate
-          delay 2
-        `);
-        console.error("[checkOutlookAccess] Launched Outlook successfully");
-      } catch (activateError) {
-        console.error("[checkOutlookAccess] Error activating Microsoft Outlook:", activateError);
-        throw new Error("Could not activate Microsoft Outlook. Please start it manually.");
-      }
-    } else {
-      console.error("[checkOutlookAccess] Microsoft Outlook is already running");
-    }
-    
-    return true;
-  } catch (error) {
-    console.error("[checkOutlookAccess] Outlook access check failed:", error);
-    throw new Error(
-      `Cannot access Microsoft Outlook. Please make sure Outlook is installed and properly configured. Error: ${error instanceof Error ? error.message : String(error)}`
-    );
   }
+
+  throw new Error("Microsoft Outlook did not launch within 5 seconds. Please start it manually.");
 }
 
 // ====================================================
