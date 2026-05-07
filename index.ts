@@ -230,101 +230,51 @@ async function checkOutlookAccess(): Promise<void> {
 
 // Function to get unread emails
 async function getUnreadEmails(folder: string = "Inbox", limit: number = 10): Promise<any[]> {
-  console.error(`[getUnreadEmails] Getting unread emails from folder: ${folder}, limit: ${limit}`);
+  console.error(`[getUnreadEmails] folder: ${folder}, limit: ${limit}`);
   await checkOutlookAccess();
 
-  const folderPath = sanitizeASFolder(folder === "Inbox" ? "inbox" : folder);
+  const safeFolder = sanitizeASFolder(folder.toLowerCase());
   const script = `
     tell application "Microsoft Outlook"
       try
-        set theFolder to ${folderPath} -- Use the specified folder or default to inbox
-        set unreadMessages to {}
-        set allMessages to messages of theFolder
-        set i to 0
-        
-        repeat with theMessage in allMessages
-          if read status of theMessage is false then
-            set i to i + 1
-            set msgData to {subject:subject of theMessage, sender:sender of theMessage, ¬
-                       date:time sent of theMessage, id:id of theMessage}
-            
-            -- Try to get content
-            try
-              set msgContent to content of theMessage
-              if length of msgContent > 500 then
-                set msgContent to (text 1 thru 500 of msgContent) & "..."
-              end if
-              set msgData to msgData & {content:msgContent}
-            on error
-              set msgData to msgData & {content:"[Content not available]"}
-            end try
-            
-            set end of unreadMessages to msgData
-            
-            -- Stop if we've reached the limit
-            if i >= ${limit} then
+        set theFolder to inbox
+        if "${safeFolder}" is not "" and "${safeFolder}" is not "inbox" then
+          repeat with f in mail folders
+            if (name of f as string) is "${safeFolder}" then
+              set theFolder to f
               exit repeat
             end if
+          end repeat
+        end if
+
+        set output to ""
+        set i to 0
+        repeat with theMsg in (messages of theFolder)
+          if read status of theMsg is false then
+            set i to i + 1
+            set msgSubject to subject of theMsg as string
+            set msgSender to sender of theMsg as string
+            set msgDate to (time sent of theMsg) as string
+            try
+              set msgPreview to content of theMsg as string
+              if (length of msgPreview) > 300 then set msgPreview to (text 1 thru 300 of msgPreview) & "..."
+            on error
+              set msgPreview to "[Content unavailable]"
+            end try
+            set output to output & msgSubject & "|||" & msgSender & "|||" & msgDate & "|||" & msgPreview & linefeed
+            if i >= ${limit} then exit repeat
           end if
         end repeat
-        
-        return unreadMessages
+        return output
       on error errMsg
-        return "Error: " & errMsg
+        return "ERROR:" & errMsg
       end try
     end tell
   `;
-  
-  try {
-    const result = await runAppleScript(script);
-    console.error(`[getUnreadEmails] Raw result length: ${result.length}`);
-    
-    // Parse the results (AppleScript returns records as text)
-    if (result.startsWith("Error:")) {
-      throw new Error(result);
-    }
-    
-    // Simple parsing for demonstration
-    // In a production environment, you'd want more robust parsing
-    const emails = [];
-    const matches = result.match(/\{([^}]+)\}/g);
-    
-    if (matches && matches.length > 0) {
-      for (const match of matches) {
-        try {
-          const props = match.substring(1, match.length - 1).split(',');
-          const email: any = {};
-          
-          props.forEach(prop => {
-            const parts = prop.split(':');
-            if (parts.length >= 2) {
-              const key = parts[0].trim();
-              const value = parts.slice(1).join(':').trim();
-              email[key] = value;
-            }
-          });
-          
-          if (email.subject || email.sender) {
-            emails.push({
-              subject: email.subject || "No subject",
-              sender: email.sender || "Unknown sender",
-              dateSent: email.date || new Date().toString(),
-              content: email.content || "[Content not available]",
-              id: email.id || ""
-            });
-          }
-        } catch (parseError) {
-          console.error('[getUnreadEmails] Error parsing email match:', parseError);
-        }
-      }
-    }
-    
-    console.error(`[getUnreadEmails] Found ${emails.length} unread emails`);
-    return emails;
-  } catch (error) {
-    console.error("[getUnreadEmails] Error getting unread emails:", error);
-    throw error;
-  }
+
+  const result = await runAppleScript(script);
+  if (result.startsWith("ERROR:")) throw new Error(result.slice(6));
+  return parseDelimited(result, ["subject", "sender", "dateSent", "content"]);
 }
 
 // Function to search emails
