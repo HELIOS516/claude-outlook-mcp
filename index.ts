@@ -711,168 +711,74 @@ async function readEmails(folder: string = "Inbox", limit: number = 10): Promise
 
 // Function to get today's calendar events
 async function getTodayEvents(limit: number = 10): Promise<any[]> {
-  console.error(`[getTodayEvents] Getting today's events, limit: ${limit}`);
+  console.error(`[getTodayEvents] limit: ${limit}`);
   await checkOutlookAccess();
-  
+
   const script = `
     tell application "Microsoft Outlook"
-      set todayEvents to {}
       set theCalendar to default calendar
       set todayDate to current date
       set startOfDay to todayDate - (time of todayDate)
       set endOfDay to startOfDay + 1 * days
-      
-      set eventList to events of theCalendar whose start time is greater than or equal to startOfDay and start time is less than endOfDay
-      
-      set eventCount to count of eventList
-      set limitCount to ${limit}
-      
-      if eventCount < limitCount then
-        set limitCount to eventCount
-      end if
-      
-      repeat with i from 1 to limitCount
-        set theEvent to item i of eventList
-        set eventData to {subject:subject of theEvent, ¬
-                     start:start time of theEvent, ¬
-                     end:end time of theEvent, ¬
-                     location:location of theEvent, ¬
-                     id:id of theEvent}
-        
-        set end of todayEvents to eventData
+
+      set output to ""
+      set i to 0
+      set eventList to events of theCalendar whose start time >= startOfDay and start time < endOfDay
+      repeat with theEvent in eventList
+        if i >= ${limit} then exit repeat
+        set evtSubject to subject of theEvent as string
+        set evtStart to (start time of theEvent) as string
+        set evtEnd to (end time of theEvent) as string
+        try
+          set evtLocation to location of theEvent as string
+        on error
+          set evtLocation to ""
+        end try
+        set output to output & evtSubject & "|||" & evtStart & "|||" & evtEnd & "|||" & evtLocation & linefeed
+        set i to i + 1
       end repeat
-      
-      return todayEvents
+      return output
     end tell
   `;
-  
-  try {
-    const result = await runAppleScript(script);
-    console.error(`[getTodayEvents] Raw result length: ${result.length}`);
-    
-    // Parse the results
-    const events = [];
-    const matches = result.match(/\{([^}]+)\}/g);
-    
-    if (matches && matches.length > 0) {
-      for (const match of matches) {
-        try {
-          const props = match.substring(1, match.length - 1).split(',');
-          const event: any = {};
-          
-          props.forEach(prop => {
-            const parts = prop.split(':');
-            if (parts.length >= 2) {
-              const key = parts[0].trim();
-              const value = parts.slice(1).join(':').trim();
-              event[key] = value;
-            }
-          });
-          
-          if (event.subject) {
-            events.push({
-              subject: event.subject,
-              start: event.start,
-              end: event.end,
-              location: event.location || "No location",
-              id: event.id
-            });
-          }
-        } catch (parseError) {
-          console.error('[getTodayEvents] Error parsing event match:', parseError);
-        }
-      }
-    }
-    
-    console.error(`[getTodayEvents] Found ${events.length} events for today`);
-    return events;
-  } catch (error) {
-    console.error("[getTodayEvents] Error getting today's events:", error);
-    throw error;
-  }
+
+  const result = await runAppleScript(script);
+  return parseDelimited(result, ["subject", "start", "end", "location"]);
 }
 
 // Function to get upcoming calendar events
 async function getUpcomingEvents(days: number = 7, limit: number = 10): Promise<any[]> {
-  console.error(`[getUpcomingEvents] Getting upcoming events for next ${days} days, limit: ${limit}`);
+  console.error(`[getUpcomingEvents] days: ${days}, limit: ${limit}`);
   await checkOutlookAccess();
-  
+
   const script = `
     tell application "Microsoft Outlook"
-      set upcomingEvents to {}
       set theCalendar to default calendar
       set todayDate to current date
-      set startOfToday to todayDate - (time of todayDate)
-      set endDate to startOfToday + ${days} * days
-      
-      set eventList to events of theCalendar whose start time is greater than or equal to todayDate and start time is less than endDate
-      
-      set eventCount to count of eventList
-      set limitCount to ${limit}
-      
-      if eventCount < limitCount then
-        set limitCount to eventCount
-      end if
-      
-      repeat with i from 1 to limitCount
-        set theEvent to item i of eventList
-        set eventData to {subject:subject of theEvent, ¬
-                     start:start time of theEvent, ¬
-                     end:end time of theEvent, ¬
-                     location:location of theEvent, ¬
-                     id:id of theEvent}
-        
-        set end of upcomingEvents to eventData
+      set startOfDay to todayDate - (time of todayDate)
+      set endDate to startOfDay + ${days} * days
+
+      set output to ""
+      set i to 0
+      set eventList to events of theCalendar whose start time >= todayDate and start time < endDate
+      repeat with theEvent in eventList
+        if i >= ${limit} then exit repeat
+        set evtSubject to subject of theEvent as string
+        set evtStart to (start time of theEvent) as string
+        set evtEnd to (end time of theEvent) as string
+        try
+          set evtLocation to location of theEvent as string
+        on error
+          set evtLocation to ""
+        end try
+        set output to output & evtSubject & "|||" & evtStart & "|||" & evtEnd & "|||" & evtLocation & linefeed
+        set i to i + 1
       end repeat
-      
-      return upcomingEvents
+      return output
     end tell
   `;
-  
-  try {
-    const result = await runAppleScript(script);
-    console.error(`[getUpcomingEvents] Raw result length: ${result.length}`);
-    
-    // Parse the results
-    const events = [];
-    const matches = result.match(/\{([^}]+)\}/g);
-    
-    if (matches && matches.length > 0) {
-      for (const match of matches) {
-        try {
-          const props = match.substring(1, match.length - 1).split(',');
-          const event: any = {};
-          
-          props.forEach(prop => {
-            const parts = prop.split(':');
-            if (parts.length >= 2) {
-              const key = parts[0].trim();
-              const value = parts.slice(1).join(':').trim();
-              event[key] = value;
-            }
-          });
-          
-          if (event.subject) {
-            events.push({
-              subject: event.subject,
-              start: event.start,
-              end: event.end,
-              location: event.location || "No location",
-              id: event.id
-            });
-          }
-        } catch (parseError) {
-          console.error('[getUpcomingEvents] Error parsing event match:', parseError);
-        }
-      }
-    }
-    
-    console.error(`[getUpcomingEvents] Found ${events.length} upcoming events`);
-    return events;
-  } catch (error) {
-    console.error("[getUpcomingEvents] Error getting upcoming events:", error);
-    throw error;
-  }
+
+  const result = await runAppleScript(script);
+  return parseDelimited(result, ["subject", "start", "end", "location"]);
 }
 
 // Function to search calendar events
