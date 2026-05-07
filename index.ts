@@ -639,108 +639,71 @@ async function sendEmail(
 }
 // Function to get mail folders - this works based on your logs
 async function getMailFolders(): Promise<string[]> {
-    console.error("[getMailFolders] Getting mail folders");
-    await checkOutlookAccess();
-  
-    const script = `
-      tell application "Microsoft Outlook"
-        set folderNames to {}
-        set allFolders to mail folders
-        
-        repeat with theFolder in allFolders
-          set end of folderNames to name of theFolder
-        end repeat
-        
-        return folderNames
-      end tell
-    `;
-  
-    try {
-      const result = await runAppleScript(script);
-      console.error(`[getMailFolders] Result: ${result}`);
-      return result.split(", ");
-    } catch (error) {
-      console.error("[getMailFolders] Error getting mail folders:", error);
-      throw error;
-    }
+  console.error("[getMailFolders] Getting mail folders");
+  await checkOutlookAccess();
+
+  const script = `
+    tell application "Microsoft Outlook"
+      set output to ""
+      set allFolders to mail folders
+      repeat with theFolder in allFolders
+        set output to output & (name of theFolder as string) & linefeed
+      end repeat
+      return output
+    end tell
+  `;
+
+  try {
+    const result = await runAppleScript(script);
+    console.error(`[getMailFolders] Result length: ${result.length}`);
+    return result.trim().split('\n').filter(Boolean);
+  } catch (error) {
+    console.error("[getMailFolders] Error getting mail folders:", error);
+    throw error;
   }
+}
   
-  // Function to read emails in a folder that uses simple AppleScript
 async function readEmails(folder: string = "Inbox", limit: number = 10): Promise<any[]> {
-    console.error(`[readEmails] Reading emails from folder: ${folder}, limit: ${limit}`);
-    await checkOutlookAccess();
-    
-    // Use a simplified approach that should be more compatible
-    const script = `
-      tell application "Microsoft Outlook"
-        try
-          -- Get the folder by name safely
-          set targetFolder to null
-          set allFolders to mail folders
-          repeat with mailFolder in allFolders
-            if name of mailFolder is "${sanitizeASFolder(folder)}" then
-              set targetFolder to mailFolder
+  console.error(`[readEmails] folder: ${folder}, limit: ${limit}`);
+  await checkOutlookAccess();
+
+  const safeFolder = sanitizeASFolder(folder.toLowerCase());
+  const script = `
+    tell application "Microsoft Outlook"
+      try
+        set theFolder to inbox
+        if "${safeFolder}" is not "" and "${safeFolder}" is not "inbox" then
+          repeat with f in mail folders
+            if (name of f as string) is "${safeFolder}" then
+              set theFolder to f
               exit repeat
             end if
           end repeat
-          
-          if targetFolder is null then set targetFolder to inbox
-          
-          -- Get messages
-          set messageList to {}
-          set msgCount to 0
-          set allMsgs to messages of targetFolder
-          
-          repeat with i from 1 to (count of allMsgs)
-            if msgCount >= ${limit} then exit repeat
-            
-            try
-              set theMsg to item i of allMsgs
-              set msgSubject to subject of theMsg
-              set msgSender to sender of theMsg
-              set msgDate to time sent of theMsg
-              
-              -- Create a simple text representation for the message
-              set msgInfo to msgSubject & " | " & msgSender & " | " & msgDate
-              set end of messageList to msgInfo
-              set msgCount to msgCount + 1
-            on error
-              -- Skip problematic messages
-            end try
-          end repeat
-          
-          return messageList
-        on error errMsg
-          return "Error: " & errMsg
-        end try
-      end tell
-    `;
-    
-    try {
-      const result = await runAppleScript(script);
-      
-      if (result.startsWith("Error:")) {
-        throw new Error(result);
-      }
-      
-      // Parse the results in a simple format
-      const emails = result.split(", ").map(msgInfo => {
-        const parts = msgInfo.split(" | ");
-        return {
-          subject: parts[0] || "No subject",
-          sender: parts[1] || "Unknown sender",
-          dateSent: parts[2] || new Date().toString(),
-          content: "Content not retrieved in simple mode"
-        };
-      });
-      
-      console.error(`[readEmails] Found ${emails.length} emails using simplified approach`);
-      return emails;
-    } catch (error) {
-      console.error("[readEmails] Error reading emails:", error);
-      throw error;
-    }
-  }
+        end if
+
+        set output to ""
+        set i to 0
+        repeat with theMsg in (messages of theFolder)
+          if i >= ${limit} then exit repeat
+          try
+            set msgSubject to subject of theMsg as string
+            set msgSender to sender of theMsg as string
+            set msgDate to (time sent of theMsg) as string
+            set output to output & msgSubject & "|||" & msgSender & "|||" & msgDate & "|||[Simple mode]" & linefeed
+            set i to i + 1
+          end try
+        end repeat
+        return output
+      on error errMsg
+        return "ERROR:" & errMsg
+      end try
+    end tell
+  `;
+
+  const result = await runAppleScript(script);
+  if (result.startsWith("ERROR:")) throw new Error(result.slice(6));
+  return parseDelimited(result, ["subject", "sender", "dateSent", "content"]);
+}
 
 // ====================================================
 // 5. CALENDAR FUNCTIONS
