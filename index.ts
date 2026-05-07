@@ -783,83 +783,41 @@ async function getUpcomingEvents(days: number = 7, limit: number = 10): Promise<
 
 // Function to search calendar events
 async function searchEvents(searchTerm: string, limit: number = 10): Promise<any[]> {
-  console.error(`[searchEvents] Searching for events with term: "${searchTerm}", limit: ${limit}`);
+  console.error(`[searchEvents] term: "${searchTerm}", limit: ${limit}`);
   await checkOutlookAccess();
-  
+
+  const safeTerm = sanitizeAS(searchTerm);
   const script = `
     tell application "Microsoft Outlook"
-      set searchResults to {}
       set theCalendar to default calendar
-      set allEvents to events of theCalendar
+      set nowDate to current date
+      set rangeStart to nowDate - (365 * days)
+      set rangeEnd to nowDate + (365 * days)
+
+      set output to ""
       set i to 0
-      set searchString to "${searchTerm.replace(/"/g, '\\"')}"
-      
-      repeat with theEvent in allEvents
-        if (subject of theEvent contains searchString) or (location of theEvent contains searchString) then
+      set eventList to events of theCalendar whose start time >= rangeStart and start time <= rangeEnd
+      repeat with theEvent in eventList
+        if i >= ${limit} then exit repeat
+        set evtSubject to subject of theEvent as string
+        try
+          set evtLocation to location of theEvent as string
+        on error
+          set evtLocation to ""
+        end try
+        if (evtSubject contains "${safeTerm}") or (evtLocation contains "${safeTerm}") then
+          set evtStart to (start time of theEvent) as string
+          set evtEnd to (end time of theEvent) as string
+          set output to output & evtSubject & "|||" & evtStart & "|||" & evtEnd & "|||" & evtLocation & linefeed
           set i to i + 1
-          set eventData to {subject:subject of theEvent, ¬
-                       start:start time of theEvent, ¬
-                       end:end time of theEvent, ¬
-                       location:location of theEvent, ¬
-                       id:id of theEvent}
-          
-          set end of searchResults to eventData
-          
-          -- Stop if we've reached the limit
-          if i >= ${limit} then
-            exit repeat
-          end if
         end if
       end repeat
-      
-      return searchResults
+      return output
     end tell
   `;
-  
-  try {
-    const result = await runAppleScript(script);
-    console.error(`[searchEvents] Raw result length: ${result.length}`);
-    
-    // Parse the results
-    const events = [];
-    const matches = result.match(/\{([^}]+)\}/g);
-    
-    if (matches && matches.length > 0) {
-      for (const match of matches) {
-        try {
-          const props = match.substring(1, match.length - 1).split(',');
-          const event: any = {};
-          
-          props.forEach(prop => {
-            const parts = prop.split(':');
-            if (parts.length >= 2) {
-              const key = parts[0].trim();
-              const value = parts.slice(1).join(':').trim();
-              event[key] = value;
-            }
-          });
-          
-          if (event.subject) {
-            events.push({
-              subject: event.subject,
-              start: event.start,
-              end: event.end,
-              location: event.location || "No location",
-              id: event.id
-            });
-          }
-        } catch (parseError) {
-          console.error('[searchEvents] Error parsing event match:', parseError);
-        }
-      }
-    }
-    
-    console.error(`[searchEvents] Found ${events.length} matching events`);
-    return events;
-  } catch (error) {
-    console.error("[searchEvents] Error searching events:", error);
-    throw error;
-  }
+
+  const result = await runAppleScript(script);
+  return parseDelimited(result, ["subject", "start", "end", "location"]);
 }
 
 // Function to create a calendar event
