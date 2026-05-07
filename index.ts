@@ -279,101 +279,52 @@ async function getUnreadEmails(folder: string = "Inbox", limit: number = 10): Pr
 
 // Function to search emails
 async function searchEmails(searchTerm: string, folder: string = "Inbox", limit: number = 10): Promise<any[]> {
-  console.error(`[searchEmails] Searching for "${searchTerm}" in folder: ${folder}, limit: ${limit}`);
+  console.error(`[searchEmails] term: "${searchTerm}", folder: ${folder}, limit: ${limit}`);
   await checkOutlookAccess();
 
-  const folderPath = sanitizeASFolder(folder === "Inbox" ? "inbox" : folder);
+  const safeFolder = sanitizeASFolder(folder.toLowerCase());
+  const safeTerm = sanitizeAS(searchTerm);
   const script = `
     tell application "Microsoft Outlook"
       try
-        set theFolder to ${folderPath}
-        set searchResults to {}
-        set allMessages to messages of theFolder
-        set i to 0
-        set searchString to "${sanitizeAS(searchTerm)}"
-        
-        repeat with theMessage in allMessages
-          if (subject of theMessage contains searchString) or (content of theMessage contains searchString) then
-            set i to i + 1
-            set msgData to {subject:subject of theMessage, sender:sender of theMessage, ¬
-                       date:time sent of theMessage, id:id of theMessage}
-            
-            -- Try to get content
-            try
-              set msgContent to content of theMessage
-              if length of msgContent > 500 then
-                set msgContent to (text 1 thru 500 of msgContent) & "..."
-              end if
-              set msgData to msgData & {content:msgContent}
-            on error
-              set msgData to msgData & {content:"[Content not available]"}
-            end try
-            
-            set end of searchResults to msgData
-            
-            -- Stop if we've reached the limit
-            if i >= ${limit} then
+        set theFolder to inbox
+        if "${safeFolder}" is not "" and "${safeFolder}" is not "inbox" then
+          repeat with f in mail folders
+            if (name of f as string) is "${safeFolder}" then
+              set theFolder to f
               exit repeat
             end if
+          end repeat
+        end if
+
+        set output to ""
+        set i to 0
+        repeat with theMsg in (messages of theFolder)
+          set msgSubject to subject of theMsg as string
+          set msgContent to ""
+          try
+            set msgContent to content of theMsg as string
+          end try
+          if (msgSubject contains "${safeTerm}") or (msgContent contains "${safeTerm}") then
+            set i to i + 1
+            set msgSender to sender of theMsg as string
+            set msgDate to (time sent of theMsg) as string
+            set msgPreview to msgContent
+            if (length of msgPreview) > 300 then set msgPreview to (text 1 thru 300 of msgPreview) & "..."
+            set output to output & msgSubject & "|||" & msgSender & "|||" & msgDate & "|||" & msgPreview & linefeed
+            if i >= ${limit} then exit repeat
           end if
         end repeat
-        
-        return searchResults
+        return output
       on error errMsg
-        return "Error: " & errMsg
+        return "ERROR:" & errMsg
       end try
     end tell
   `;
-  
-  try {
-    const result = await runAppleScript(script);
-    console.error(`[searchEmails] Raw result length: ${result.length}`);
-    
-    // Parse the results
-    if (result.startsWith("Error:")) {
-      throw new Error(result);
-    }
-    
-    // Parse the emails similar to unread emails
-    const emails = [];
-    const matches = result.match(/\{([^}]+)\}/g);
-    
-    if (matches && matches.length > 0) {
-      for (const match of matches) {
-        try {
-          const props = match.substring(1, match.length - 1).split(',');
-          const email: any = {};
-          
-          props.forEach(prop => {
-            const parts = prop.split(':');
-            if (parts.length >= 2) {
-              const key = parts[0].trim();
-              const value = parts.slice(1).join(':').trim();
-              email[key] = value;
-            }
-          });
-          
-          if (email.subject || email.sender) {
-            emails.push({
-              subject: email.subject || "No subject",
-              sender: email.sender || "Unknown sender",
-              dateSent: email.date || new Date().toString(),
-              content: email.content || "[Content not available]",
-              id: email.id || ""
-            });
-          }
-        } catch (parseError) {
-          console.error('[searchEmails] Error parsing email match:', parseError);
-        }
-      }
-    }
-    
-    console.error(`[searchEmails] Found ${emails.length} matching emails`);
-    return emails;
-  } catch (error) {
-    console.error("[searchEmails] Error searching emails:", error);
-    throw error;
-  }
+
+  const result = await runAppleScript(script);
+  if (result.startsWith("ERROR:")) throw new Error(result.slice(6));
+  return parseDelimited(result, ["subject", "sender", "dateSent", "content"]);
 }
 
 async function checkAttachmentPath(filePath: string): Promise<string> {
