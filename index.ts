@@ -821,66 +821,54 @@ async function searchEvents(searchTerm: string, limit: number = 10): Promise<any
 }
 
 // Function to create a calendar event
-async function createEvent(subject: string, start: string, end: string, location?: string, body?: string, attendees?: string): Promise<string> {
-  console.error(`[createEvent] Creating event: "${subject}", start: ${start}, end: ${end}`);
+async function createEvent(
+  subject: string,
+  start: string,
+  end: string,
+  location?: string,
+  body?: string,
+  attendees?: string
+): Promise<string> {
+  console.error(`[createEvent] "${subject}", ${start} → ${end}`);
   await checkOutlookAccess();
-  
-  // Parse the ISO date strings to a format AppleScript can understand
+
   const startDate = new Date(start);
   const endDate = new Date(end);
-  
-  // Format for AppleScript (month/day/year hour:minute:second)
-  const formattedStart = `date "${startDate.getMonth() + 1}/${startDate.getDate()}/${startDate.getFullYear()} ${startDate.getHours()}:${startDate.getMinutes()}:${startDate.getSeconds()}"`;
-  const formattedEnd = `date "${endDate.getMonth() + 1}/${endDate.getDate()}/${endDate.getFullYear()} ${endDate.getHours()}:${endDate.getMinutes()}:${endDate.getSeconds()}"`;
-  
-  // Escape strings for AppleScript
-  const escapedSubject = subject.replace(/"/g, '\\"');
-  const escapedLocation = location ? location.replace(/"/g, '\\"') : "";
-  const escapedBody = body ? body.replace(/"/g, '\\"') : "";
-  
-  let script = `
+
+  if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
+    throw new Error("Invalid start or end date. Use ISO 8601 format (e.g. 2026-05-07T14:30:00).");
+  }
+
+  const formattedStart = formatAppleScriptDate(startDate);
+  const formattedEnd = formatAppleScriptDate(endDate);
+
+  const escapedSubject = sanitizeAS(subject);
+  const locationClause = location ? `, location:"${sanitizeAS(location)}"` : '';
+  const bodyClause = body ? `, content:"${sanitizeAS(body)}"` : '';
+
+  const attendeeScript = attendees
+    ? attendees.split(',').map(email => {
+        const safe = sanitizeAS(email.trim());
+        return `make new attendee at newEvent with properties {email address:"${safe}"}`;
+      }).join('\n      ')
+    : '';
+
+  const script = `
     tell application "Microsoft Outlook"
       set theCalendar to default calendar
-      set newEvent to make new calendar event at theCalendar with properties {subject:"${escapedSubject}", start time:${formattedStart}, end time:${formattedEnd}
-  `;
-  
-  if (location) {
-    script += `, location:"${escapedLocation}"`;
-  }
-  
-  if (body) {
-    script += `, content:"${escapedBody}"`;
-  }
-  
-  script += `}
-  `;
-  
-  // Add attendees if provided
-  if (attendees) {
-    const attendeeList = attendees.split(',').map(email => email.trim());
-    
-    for (const attendee of attendeeList) {
-      const escapedAttendee = attendee.replace(/"/g, '\\"');
-      script += `
-        make new attendee at newEvent with properties {email address:"${escapedAttendee}"}
-      `;
-    }
-  }
-  
-  script += `
+      set newEvent to make new calendar event at theCalendar with properties {¬
+        subject:"${escapedSubject}", ¬
+        start time:date "${formattedStart}", ¬
+        end time:date "${formattedEnd}"${locationClause}${bodyClause}}
+      ${attendeeScript}
       save newEvent
       return "Event created successfully"
     end tell
   `;
-  
-  try {
-    const result = await runAppleScript(script);
-    console.error(`[createEvent] Result: ${result}`);
-    return result;
-  } catch (error) {
-    console.error("[createEvent] Error creating event:", error);
-    throw error;
-  }
+
+  const result = await runAppleScript(script);
+  if (result.includes("Error:")) throw new Error(result);
+  return result;
 }
 
 // ====================================================
