@@ -8,6 +8,29 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { runAppleScript } from 'run-applescript';
 
+// AppleScript injection sanitizers
+function sanitizeAS(value: string): string {
+  return (value ?? '').replace(/[\\"'&|;`\r\n]/g, ' ').trim();
+}
+function sanitizeASFolder(value: string): string {
+  return (value ?? 'inbox').replace(/[^a-zA-Z0-9 _\-]/g, '') || 'inbox';
+}
+function sanitizeASPath(value: string): string {
+  return (value ?? '').replace(/[^a-zA-Z0-9 /._\-]/g, '');
+}
+
+export function parseDelimited(result: string, fields: string[]): Record<string, string>[] {
+  return result.trim().split('\n').filter(Boolean).map(line => {
+    const values = line.split('|||');
+    return Object.fromEntries(fields.map((f, i) => [f, (values[i] ?? '').trim()]));
+  });
+}
+
+export function formatAppleScriptDate(d: Date): string {
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 // ====================================================
 // 1. Tool Definitions
 // ====================================================
@@ -228,8 +251,8 @@ async function checkOutlookAccess(): Promise<boolean> {
 async function getUnreadEmails(folder: string = "Inbox", limit: number = 10): Promise<any[]> {
   console.error(`[getUnreadEmails] Getting unread emails from folder: ${folder}, limit: ${limit}`);
   await checkOutlookAccess();
-  
-  const folderPath = folder === "Inbox" ? "inbox" : folder;
+
+  const folderPath = sanitizeASFolder(folder === "Inbox" ? "inbox" : folder);
   const script = `
     tell application "Microsoft Outlook"
       try
@@ -327,8 +350,8 @@ async function getUnreadEmails(folder: string = "Inbox", limit: number = 10): Pr
 async function searchEmails(searchTerm: string, folder: string = "Inbox", limit: number = 10): Promise<any[]> {
   console.error(`[searchEmails] Searching for "${searchTerm}" in folder: ${folder}, limit: ${limit}`);
   await checkOutlookAccess();
-  
-  const folderPath = folder === "Inbox" ? "inbox" : folder;
+
+  const folderPath = sanitizeASFolder(folder === "Inbox" ? "inbox" : folder);
   const script = `
     tell application "Microsoft Outlook"
       try
@@ -336,7 +359,7 @@ async function searchEmails(searchTerm: string, folder: string = "Inbox", limit:
         set searchResults to {}
         set allMessages to messages of theFolder
         set i to 0
-        set searchString to "${searchTerm.replace(/"/g, '\\"')}"
+        set searchString to "${sanitizeAS(searchTerm)}"
         
         repeat with theMessage in allMessages
           if (subject of theMessage contains searchString) or (content of theMessage contains searchString) then
@@ -463,7 +486,7 @@ async function debugSendEmailWithAttachment(
   
   // Create a simple AppleScript that just attempts to open the file
   const script = `
-    set theFile to POSIX file "${attachmentPath.replace(/"/g, '\\"')}"
+    set theFile to POSIX file "${sanitizeASPath(attachmentPath)}"
     try
       tell application "Finder"
         set fileExists to exists file theFile
@@ -483,12 +506,12 @@ async function debugSendEmailWithAttachment(
     const emailScript = `
       tell application "Microsoft Outlook"
         try
-          set newMessage to make new outgoing message with properties {subject:"DEBUG: ${subject.replace(/"/g, '\\"')}", visible:true}
-          set content of newMessage to "${body.replace(/"/g, '\\"')}"
-          set to recipients of newMessage to {"${to}"}
+          set newMessage to make new outgoing message with properties {subject:"DEBUG: ${sanitizeAS(subject)}", visible:true}
+          set content of newMessage to "${sanitizeAS(body)}"
+          set to recipients of newMessage to {"${sanitizeAS(to)}"}
           
           try
-            set attachmentFile to POSIX file "${attachmentPath.replace(/"/g, '\\"')}"
+            set attachmentFile to POSIX file "${sanitizeASPath(attachmentPath)}"
             make new attachment at newMessage with properties {file:attachmentFile}
             set attachResult to "Successfully attached file"
           on error attachErrMsg
@@ -541,8 +564,8 @@ async function sendEmail(
   const bccName = bcc ? extractNameFromEmail(bcc) : "";
 
   // Escape special characters
-  const escapedSubject = subject.replace(/"/g, '\\"');
-  const escapedBody = body.replace(/"/g, '\\"').replace(/\n/g, '\\n');
+  const escapedSubject = sanitizeAS(subject);
+  const escapedBody = sanitizeAS(body);
   
   // Process attachments: Convert to absolute paths if they are relative
   let processedAttachments: string[] = [];
@@ -590,9 +613,9 @@ async function sendEmail(
           }
           
           tell msg
-            set recipTo to make new to recipient with properties {email address:{name:"${toName}", address:"${to}"}}
-            ${cc ? `set recipCc to make new cc recipient with properties {email address:{name:"${ccName}", address:"${cc}"}}` : ''}
-            ${bcc ? `set recipBcc to make new bcc recipient with properties {email address:{name:"${bccName}", address:"${bcc}"}}` : ''}
+            set recipTo to make new to recipient with properties {email address:{name:"${sanitizeAS(toName)}", address:"${sanitizeAS(to)}"}}
+            ${cc ? `set recipCc to make new cc recipient with properties {email address:{name:"${sanitizeAS(ccName)}", address:"${sanitizeAS(cc)}"}}` : ''}
+            ${bcc ? `set recipBcc to make new bcc recipient with properties {email address:{name:"${sanitizeAS(bccName)}", address:"${sanitizeAS(bcc)}"}}` : ''}
             
             ${attachmentScript}
           end tell
@@ -773,7 +796,7 @@ async function readEmails(folder: string = "Inbox", limit: number = 10): Promise
           set targetFolder to null
           set allFolders to mail folders
           repeat with mailFolder in allFolders
-            if name of mailFolder is "${folder}" then
+            if name of mailFolder is "${sanitizeASFolder(folder)}" then
               set targetFolder to mailFolder
               exit repeat
             end if
